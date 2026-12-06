@@ -269,13 +269,14 @@ import numpy as np
 #Write description on tensorboard data, Qvalue, timesteps and so on, comment and explanations
 #Write different versions of the whole system, such as Reward on Termination, and potential reward shaping, and so on
 class customTrainer(StepTrainer):
-    def __init__(self, env, agent, cfg, logdir='runs', health_logs=False, health_dir='health-logs/', health_filename='unnamed-logs', log_interval=10):
+    def __init__(self, env, agent, cfg, hparams, logdir='runs', health_logs=False, health_dir='health-logs/', health_filename='unnamed-logs', log_interval=10):
         super().__init__(env=env, agents=agent, cfg=cfg)
         self.writer = SummaryWriter(log_dir=logdir)
         self.env = env
         self.logger = None
         self.agent = agent
         self.cfg = cfg
+        self.hparams = hparams
         self.log_interval = log_interval
 
         logging.basicConfig(
@@ -294,15 +295,10 @@ class customTrainer(StepTrainer):
         self.best_reward = -np.inf
         self.running_config = []
         self.running_params = [0,0,0,0]
-        self.embedding_step = 0
-        total_embeds = np.array([])
-        reward_embed = np.array([])
-        self.create_embdedding()
 
         for timestep in range(self.cfg.timesteps):
             super().train()
             cost = 0
-            self.running_params
 
             if(len(self.env.detector_state) >= 2):
                 self.running_config = self.env.detector_state
@@ -311,11 +307,10 @@ class customTrainer(StepTrainer):
                 self.running_params[2] = self.env.tof_margin
                 self.running_params[3] = self.env.n_planes
                 obs = self.env._obs_and_metrics()
-                #embed = np.array([k[-1] for k in self.env.bandit.parameters.values()])
-                #reward_embed = np.append(reward_embed, [self.env.bandit.losses['rewards'][-1]])
-                #total_embeds = np.vstack([total_embeds, embed]) if total_embeds.shape[0] != 0 else embed
-                #self.embedding_step+=1
-                
+
+            if self.env.metrics is not None:
+                self.writer.add_hparams(self.hparams, self.env.metrics, run_name=self.cfg.experiment.experiment_name, global_step=timestep)
+
             #print best detector state and reward if reward is better than previous best
             if self.env.reward > self.best_reward and len(self.running_config) >=2 and self.env.reward != 0:
                 log_msg = (
@@ -326,8 +321,8 @@ class customTrainer(StepTrainer):
                 self.logger.info(log_msg)
                 self.best_reward = self.env.reward
                 self.writer.add_figure("Best Detector State", draw_detector(n_planes=len(self.running_config), z_planes=self.running_config, plane_size=100.0, tof_margin=self.running_params[2], x_hits=obs[6], y_hits=obs[7], n_tracks_show=self.env.n_tracks, 
-                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {self.running_params[3]}\nPerfomance(mean): {self.env.performance.mean():.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f}, \nSpatial_res {self.running_params[0]:.2f}, \nTof_margin {self.running_params[2]:.2f}, \nTime_res {self.running_params[1]:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}\nWasserstein(Theta): {self.env.metrics['wasserstein_theta']:.2f}\nWasserstein(Beta): {self.env.metrics['wasserstein_beta']:.2f}",
-                                        theta_dist=self.env.distances_theta, beta_dist=self.env.distances_beta, theta_true_dist=self.env.metrics['theta_true_dist'], beta_true_dist=self.env.metrics['beta_true_dist']), global_step=timestep)
+                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {self.running_params[3]}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.running_params[0]:.2f}, \nTof_margin {self.running_params[2]:.2f}, \nTime_res {self.running_params[1]:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
+                                        theta_dist=self.env.distances_theta, beta_dist=self.env.distances_beta, theta_true_dist=self.env.theta_true_dist, beta_true_dist=self.env.beta_true_dist), global_step=timestep)
 
             if (timestep+1) % self.log_interval == 0:
                 self._real_log_health(timestep=timestep, reward=self.env.reward, cost=cost)

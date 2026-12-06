@@ -7,6 +7,7 @@ from include.misc import simulate_tracks, eval_sim, draw_detector, calculate_ang
 from gymnasium import spaces
 import numpy as np
 from permetrics.regression import RegressionMetric
+from include.reward import reward_calculator as RC
 
 
 
@@ -20,11 +21,12 @@ class banditOptimizer():
     to the optimal one
     '''
     
-    def __init__(self, window_size, eps=0.1):
+    def __init__(self, window_size, eps=0.1, quantile = 80):
         self.window_size = window_size
         self.eps = eps                                   
         self.lo = np.array([0.001, 0.001, 0.001, 2])       
         self.hi = np.array([1.0, 1.0, 100.0, 10])
+        self.quantile = quantile
         self.kde = None
 
         self.samplers = {'time_sampler': Uniform(a=self.lo[0], b=self.hi[0]), 'spatial_sampler': Uniform(a=self.lo[1], b=self.hi[1]),
@@ -65,7 +67,7 @@ class banditOptimizer():
         if self.running_counter >= self.window_size:
             kde_data = np.vstack([self.parameters['time_params'], self.parameters['spatial_params'],
                                   self.parameters['tof_margin_params'], self.parameters['N_params']])
-            T = self.losses['rewards'][self.losses['rewards'] >= np.quantile(self.losses['rewards'], 0.8)].std()
+            T = self.losses['rewards'][self.losses['rewards'] >= np.quantile(self.losses['rewards'], self.quantile)].std()
             w = np.exp((self.losses['rewards'] - self.losses['rewards'].max()) / T)
             try:
                 self.kde = gaussian_kde(kde_data, weights=w)
@@ -74,7 +76,7 @@ class banditOptimizer():
             self.running_counter = 0
 
     def plotter(self, budget):
-        thr = np.percentile(self.losses['rewards'], 80)
+        thr = np.percentile(self.losses['rewards'], self.quantile)
         top = np.asarray(self.losses['rewards']) >= thr
         top10 = np.argsort(self.losses['rewards'])[-10:]
 
@@ -136,15 +138,15 @@ class banditOptimizer():
         rewards = np.asarray(self.losses['rewards'])
         order = np.argsort(rewards)[::-1][:10]   # order[0] = il migliore
         nc = np.asarray(normalized_cost)
-        q80 = np.percentile(self.losses['rewards'], 80)
+        percentile = np.percentile(self.losses['rewards'], self.quantile)
 
         for ax in axs.ravel():
-            ax.axhline(q80, color='black', linestyle='--', linewidth=1, alpha=0.7)
+            ax.axhline(percentile, color='black', linestyle='--', linewidth=1, alpha=0.7)
 
-        axs[0, 0].text(0.01, q80, f'80° percentile = {q80:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
-        axs[0, 1].text(0.01, q80, f'80° percentile = {q80:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
-        axs[1, 0].text(0.01, q80, f'80° percentile = {q80:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
-        axs[1, 1].text(0.01, q80, f'80° percentile = {q80:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
+        axs[0, 0].text(0.01, percentile, f'80° percentile = {percentile:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
+        axs[0, 1].text(0.01, percentile, f'80° percentile = {percentile:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
+        axs[1, 0].text(0.01, percentile, f'80° percentile = {percentile:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
+        axs[1, 1].text(0.01, percentile, f'80° percentile = {percentile:.3g}', transform=axs[0, 0].get_yaxis_transform(), ha='left', va='bottom', fontsize=8)
 
         for ax, key in zip(axs.ravel(), ['time_params', 'spatial_params', 'tof_margin_params', 'N_params']):
             x = np.asarray(self.parameters[key])
@@ -156,229 +158,34 @@ class banditOptimizer():
         return fig1, fig2
 
 
-class reward_calculator():
-    def __init__(self, n_planes, spatial_res, time_res, tof_margin, n_tracks, detector_state, budget=100, gamma=0.3):
-        self.n_planes = n_planes
-        self.spatial_res = spatial_res
-        self.time_res = time_res
-        self.tof_margin = tof_margin
-        self.n_tracks = n_tracks
-        self.detector_state = detector_state
-        self.budget = budget
-        self.gamma = gamma
-
-    def _set_detector_state_resolution(self, n_planes, spatial_res, time_res, tof_margin, detector_state):
-        self.n_planes = n_planes
-        self.spatial_res = spatial_res
-        self.time_res = time_res
-        self.tof_margin = tof_margin
-        self.detector_state = detector_state
-
-    def delta_arctan(self, delta_t_meas, delta_t_true, hit_valid, mode='mean', upper_val=1, cost_as_optimizer = False):
-        if(self.n_planes < 2):
-            return 0, 0
-        
-        cost = self.composite_cost()
-
-        rewards = ([
-            upper_val - np.arctan(delta_t_meas[i] - delta_t_true[i]) + 1 if hit_valid[i].all() else upper_val - np.arctan(100)
-            for i in range(delta_t_meas.shape[0])
-        ])
-        if mode == 'mean':
-            distance = np.array(rewards).mean()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-        else:
-            distance = np.array(rewards).sum()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-
-        return rewards, cost, distance
-
-    def delta_softplus(self, delta_t_meas, delta_t_true, hit_valid, mode = 'mean', upper_val = 1, cost_as_optimizer = False):
-        if(self.n_planes < 2):
-            return 0, 0
-        
-        beta = 0.5
-        cost = self.composite_cost()
-
-        rewards = ([
-            1/beta - np.log(upper_val + np.exp(delta_t_meas[i] - delta_t_true[i])) if hit_valid[i].all() else np.log(upper_val + np.exp(20))
-            for i in range(delta_t_meas.shape[0])
-        ])
-
-        if mode == 'mean':
-            distance = np.array(rewards).mean()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-        else:
-            distance = np.array(rewards).sum()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-
-        return rewards, cost, distance
-
-    def theta_beta_arctan(self, theta_meas, beta_meas, theta_true, beta_true, hit_valid, mode = 'mean', upper_val = 2, cost_as_optimizer = False):
-        if self.n_planes < 2:
-            return 0,0
-        
-        cost = self.composite_cost()
-
-        rewards = ([
-            upper_val - np.arctan(theta_meas[i] - theta_true[i] + 1) * np.arctan(beta_meas[i] - beta_true[i] + 1) if hit_valid[i].all() else upper_val - np.arctan(100) * np.arctan(100)
-            for i in range(theta_meas.shape[0])
-        ])
-        if mode == 'mean':
-            distance = np.array(rewards).mean()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-        else:
-            distance = np.array(rewards).sum()
-            rewards = distance + (int(cost_as_optimizer) * self.gamma * (self.budget - cost))
-
-        return rewards, cost, distance
-
-    def theta_beta_softplus(self, theta_meas, beta_meas, theta_true, beta_true, hit_valid, mode = 'mean', upper_val = 10, cost_as_optimizer = False, return_positive_cost = False):
-        if self.n_planes < 2:
-            return 0,0
-        
-        cost = self.composite_cost()
-        distances_theta = np.array(abs(theta_meas - theta_true))
-        distances_beta = np.array(abs(beta_meas - beta_true))
-        excess_cost = self.budget - cost if (self.budget - cost > 0 and return_positive_cost) or self.budget - cost < 0 else 0
-        
-        rewards = [
-            upper_val - np.log(1 + np.e**(distances_theta[i]/10 * distances_beta[i])) if hit_valid[i].all() else upper_val - np.e**(3)
-            for i in range(theta_meas.shape[0])
-        ]
-
-        if mode == 'mean':
-            performance = np.array(rewards)
-            rewards = performance.mean() + (int(cost_as_optimizer) * self.gamma * excess_cost)
-        else:
-            performance = np.array(rewards)
-            rewards = performance.sum() + (int(cost_as_optimizer) * self.gamma * excess_cost)
-
-        return rewards, cost, performance, distances_theta, distances_beta
-
-    def theta_beta_linear(self, theta_meas, beta_meas, theta_true, beta_true, hit_valid, mode = 'mean', upper_val = 10, cost_as_optimizer = False, return_positive_cost = False, particle_loss_penalty = 1):
-        if self.n_planes < 2:
-            return 0,0
-
-        cost = self.composite_cost()
-        distances_theta = np.array(abs(theta_meas - theta_true))
-        distances_beta = np.array(abs(beta_meas - beta_true))
-        n_lost_particles = self.n_tracks - hit_valid.all(axis=1).sum() 
-        cleaned_distance_theta = np.delete(distances_theta, ~hit_valid.all(axis = 1))
-        cleaned_distance_beta = np.delete(distances_beta, ~hit_valid.all(axis = 1))
-        excess_cost = self.budget - cost if (self.budget - cost > 0 and return_positive_cost) or self.budget - cost < 0 else 0
-
-        if(cleaned_distance_theta.shape[0] != 0):
-            norm_distance_theta = cleaned_distance_theta / 20
-            norm_distance_beta = cleaned_distance_beta
-                
-            rewards = [
-                upper_val / ( 1 + norm_distance_theta[i] * norm_distance_beta[i])
-                for i in range(norm_distance_theta.shape[0])
-            ]
-        else:
-            rewards = [0]
-            norm_distance_beta = [0]
-            norm_distance_theta = [0]
-
-        if mode == 'mean':
-            performance = np.array(rewards)
-            rewards = performance.mean() + (int(cost_as_optimizer) * self.gamma * excess_cost) - n_lost_particles * particle_loss_penalty
-        else:
-            performance = np.array(rewards)
-            rewards = performance.sum() + (int(cost_as_optimizer) * self.gamma * excess_cost) - n_lost_particles * particle_loss_penalty
-
-        return rewards, cost, performance, norm_distance_theta, norm_distance_beta
-
-    def theta_beta_error(self, theta_meas, beta_meas, theta_true, beta_true, hit_valid, spatial_resolution, time_resolution,  mode = 'mean', upper_val = 10, cost_as_optimizer = False, return_positive_cost = False, particle_loss_penalty = 0):
-        if self.n_planes < 2:
-            return 0,0
-
-        cost = self.composite_cost()
-        
-        n_lost_particles = self.n_tracks - hit_valid.all(axis=1).sum() 
-        cleaned_theta = np.delete(theta_meas, ~hit_valid.all(axis = 1))
-        cleaned_beta = np.delete(beta_meas, ~hit_valid.all(axis=1))
-        cleaned_theta_true = np.delete(theta_true, ~hit_valid.all(axis=1))
-        cleaned_beta_true = np.delete(beta_true, ~hit_valid.all(axis=1))
-        eval_theta = RegressionMetric(cleaned_theta, cleaned_theta_true)
-        eval_beta = RegressionMetric(cleaned_beta, cleaned_beta_true)
-        excess_cost = (self.budget - cost) if ((self.budget - cost) > 0 and return_positive_cost == True) or (self.budget - cost) < 0 else 0
-
-        if(cleaned_theta.shape[0] != 0):
-            norm_theta_meas = cleaned_theta / 20
-            norm_beta_meas = cleaned_beta 
-            norm_theta_true = cleaned_theta_true / 20
-            norm_beta_true = cleaned_beta_true
-            #geometric_efficiency_theta =  (1 - eval_theta.MRE()) / (1 - spatial_resolution)
-            #geometric_efficiency_beta =  (1 - eval_beta.MRE()) / (1 - time_resolution)
-            geometric_efficiency_theta = (1 - eval_theta.MRE()) / (1 + spatial_resolution)
-            geometric_efficiency_beta = (1 - eval_beta.MRE()) / (1 + time_resolution)
-            wasserstein_theta = wasserstein_distance(norm_theta_meas, norm_theta_true)
-            wasserstein_beta = wasserstein_distance(norm_beta_meas, norm_beta_true)
-
-            detector_divergence = (wasserstein_beta*10) + (wasserstein_theta*10)
-                
-            performance = upper_val - detector_divergence + geometric_efficiency_theta + geometric_efficiency_beta
-        else:
-            performance = [0]
-
-        if mode == 'mean':
-            rewards = performance + (int(cost_as_optimizer) * self.gamma * excess_cost) - n_lost_particles * particle_loss_penalty
-        else:
-            rewards = performance + (int(cost_as_optimizer) * self.gamma * excess_cost) - n_lost_particles * particle_loss_penalty
-
-        return rewards, cost, performance, norm_theta_meas, norm_beta_meas, {'theta_true_dist' : norm_theta_true, 'beta_true_dist': norm_beta_true, 'theta_geom_efficiency': geometric_efficiency_theta
-                                                                               ,'beta_geom_efficiency': geometric_efficiency_beta, 'detector_divergence': detector_divergence, 'wasserstein_theta': wasserstein_theta, 'wasserstein_beta':wasserstein_beta}
-
-    def calculate_reward_delta(self, delta_t_meas, delta_t_true, hit_valid, mode='mean', upper_val=1, function = 'softplus', cost_as_optimzier = False):
-        if function == 'softplus':
-            return self.delta_softplus(delta_t_meas, delta_t_true, hit_valid, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimzier)
-        else:
-            return self.delta_arctan(delta_t_meas, delta_t_true, hit_valid, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimzier)
-        
-    def calculate_reward_theta_beta(self, x_meas, y_meas, delta_t_meas, hit_valid, theta, beta, spatial_resolution = None, time_resolution = None, mode='mean', upper_val=10, function = 'softplus', cost_as_optimizer = False):
-
-        if(len(self.detector_state) >=2):
-            ev = eval_sim(x_meas, y_meas, self.detector_state, delta_t_meas, hit_valid, len(self.detector_state), self.tof_margin)
-        else:
-            return 0, 0
-        if function == 'softplus':
-            return self.theta_beta_softplus(ev['theta_measured'], ev['beta_measured'], theta, beta, hit_valid, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimizer)
-        elif function == 'arctan':
-            return self.theta_beta_arctan(ev['theta_measured'], ev['beta_measured'], theta, beta, hit_valid, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimizer)
-        elif function == 'linear':
-            return self.theta_beta_linear(ev['theta_measured'], ev['beta_measured'], theta, beta, hit_valid, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimizer)
-        elif function == 'error':
-            return self.theta_beta_error(ev['theta_measured'], ev['beta_measured'], theta, beta, hit_valid, spatial_resolution, time_resolution, mode=mode, upper_val=upper_val, cost_as_optimizer=cost_as_optimizer)
-                
-
-    def composite_cost(self):
-        resolution_cost = 1/self.spatial_res + 1/self.time_res-0.1**2
-        structural_cost = self.n_planes * 5 + np.sqrt(self.detector_state.max())
-        return resolution_cost + structural_cost
-    
 MAX_PLANES = 10
 class JointDetectorOptimizer(gym.Env):
-    def __init__(self, n_tracks=200, spatial_res=0.1, time_res=0.3, tof_margin=50.0, n_planes = 5,
-                reward_on_termination=False, bandit_window_size = 1000, eps = 0.1, debug = False, reward_function = 'softplus',
-                reward_mode = 'mean', reward_upper_val = 10, cost_as_optimizer=False, gamma=0.3):
-        self.bandit = banditOptimizer(bandit_window_size, eps)
+    def __init__(self, n_tracks, reward_on_termination, min_separation, budget, gamma,
+                 score_function, metric_source, combine, scale_theta, scale_beta, weight_theta, weight_beta, upper_val, cost_as_optimizer, return_positive_cost, particle_loss_penalty,
+                 bandit_eps, bandit_window_size, bandit_quantile, bandit_annealing, debug=False):
+
+        self.bandit = banditOptimizer(bandit_window_size, bandit_eps, bandit_quantile)
+        initial = self.bandit.propose()
+        self.reward_calculator = RC(initial[0], initial[1], initial[2], initial[3], n_tracks, np.array([], dtype=np.float32), budget=budget, gamma=gamma)
+
         self.debug = debug 
         self.n_tracks = n_tracks
-        self.spatial_res = spatial_res
-        self.time_res = time_res
-        self.tof_margin = tof_margin
-        self.n_planes = n_planes
+        self.spatial_res = initial[0]
+        self.time_res = initial[1]
+        self.tof_margin = initial[2]
+        self.n_planes = int(initial[3])
         self.max_planes = MAX_PLANES
         self.reward_on_termination = reward_on_termination
-        self.reward_calculator = reward_calculator(n_planes, spatial_res, time_res, tof_margin, n_tracks, np.array([], dtype=np.float32), budget=100, gamma=gamma)
-        self.min_sep = 10.0 #Modificare con una scelta random
-        self.reward_mode = reward_mode
-        self.reward_function = reward_function
-        self.cost_as_optimizer = False
-        self.reward_upper_val = reward_upper_val
+        self.min_sep = min_separation
+        self.metric_source = metric_source
+        self.score_function = score_function
+        self.combine = combine
+        self.scale_theta, self.scale_beta = scale_theta, scale_beta
+        self.weight_theta, self.weight_beta = weight_theta, weight_beta
+        self.return_positive_cost = return_positive_cost
+        self.upper_val = upper_val
         self.cost_as_optimizer = cost_as_optimizer
+        self.particle_loss_penalty = particle_loss_penalty
 
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(1,), dtype=np.float32)
         obs_dim = self.max_planes + 7
@@ -432,6 +239,16 @@ class JointDetectorOptimizer(gym.Env):
                 return p
         return float(pos)
 
+    def _random_position(self, pos):
+        lo, hi = self.placement_range
+        for direction in (1.0, -1.0):
+            p = float(pos)
+            if np.any(np.abs(self.detector_state - p) < self.min_sep):
+                p = np.random.randint(self.tof_margin, 1000)
+            if lo <= p <= hi:
+                return p
+        return float(pos)
+
     def step(self, action):
         a = float(np.asarray(action).reshape(-1)[0])
         lo, hi = self.placement_range
@@ -441,8 +258,9 @@ class JointDetectorOptimizer(gym.Env):
         self.performance = 0.0
         self.distances_theta = np.array([]) #In realtà in alcuni casi questi sono errori e non distanze
         self.distances_beta = np.array([])
+        self.metrics = None
 
-        plane_position = self._free_position(plane_position)
+        plane_position = self._random_position(plane_position)
         self.detector_state = np.sort(np.append(self.detector_state, plane_position)).astype(np.float32)
 
         terminated = len(self.detector_state) >= self.n_planes
@@ -453,11 +271,10 @@ class JointDetectorOptimizer(gym.Env):
         if not self.reward_on_termination or terminated:
             self.reward_calculator._set_detector_state_resolution(
                 self.n_planes, self.spatial_res, self.time_res, self.tof_margin, self.detector_state)
-            self.reward, self.cost, self.performance, self.distances_theta, self.distances_beta, self.metrics = self.reward_calculator.calculate_reward_theta_beta(
-                x_hits, y_hits, delta_t_meas, hit_valid, theta_deg, beta, self.spatial_res, self.time_res, mode=self.reward_mode, upper_val=self.reward_upper_val, function = self.reward_function, cost_as_optimizer=self.cost_as_optimizer)
-
-            #self.reward, self.cost, self.distance = self.reward_calculator.calculate_reward_delta(
-            #    delta_t_meas, delta_t_true, hit_valid, mode=self.reward_mode, upper_val = self.reward_upper_val, function = self.reward_function, cost_as_optimzier=self.cost_as_optimizer)
+            ev = eval_sim(x_hits, y_hits, self.detector_state, delta_t_meas, hit_valid, len(self.detector_state), self.tof_margin)
+            self.reward, self.cost, self.performance, self.distances_theta, self.distances_beta, self.theta_true_dist, self.beta_true_dist, self.metrics = self.reward_calculator.theta_beta_reward(
+                self.score_function, self.metric_source, ev['theta_measured'], ev['beta_measured'], theta_deg, beta, hit_valid, self.spatial_res, self.time_res, self.combine,
+                self.scale_theta, self.scale_beta, self.weight_theta, self.weight_beta, self.upper_val, self.cost_as_optimizer, self.return_positive_cost, self.particle_loss_penalty)
 
         if self.debug:
             print(f"Terminated: {terminated}, Detector state: {self.detector_state}, reward: {self.reward}, "
@@ -468,7 +285,7 @@ class JointDetectorOptimizer(gym.Env):
             self.bandit.update(
                 (self.time_res, self.spatial_res, self.tof_margin, len(self.detector_state)),
                 reward=float(self.reward), cost=float(self.cost),
-                performance=self.performance.mean()
+                performance=self.performance
             )
 
         if terminated:
