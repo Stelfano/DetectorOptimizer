@@ -247,33 +247,34 @@ def draw_detector(
     ax.text2D(0.02, 0.95, label, transform=ax.transAxes, fontsize=10)
 
     bins = 50
-    ax_dx.hist(theta_dist, bins=bins, color="tab:blue", alpha=0.7, histtype='barstacked')
-    ax_dx.hist(theta_true_dist, bins=bins, color='tab:red', alpha = 0.7)
-    ax_dx.set_xlabel("Theta distances")
+    ax_dx.hist(theta_true_dist, bins=bins, color='tab:red', alpha = 0.8, label = 'True distribution')
+    ax_dx.hist(theta_dist, bins=bins, color="tab:green", alpha = 0.8, histtype='barstacked', label='Measured distribution')
+    ax_dx.set_xlabel("Theta value")
     ax_dx.set_ylabel("conteggi")
     ax_dx.set_title("Distribuzione Theta misurato vs reale")
+    ax_dx.legend()
 
-    ax_dy.hist(beta_dist, bins=bins, color="tab:green", alpha=0.7, histtype='barstacked')
-    ax_dy.hist(beta_true_dist, bins=bins, color='tab:red', alpha = 0.7)
-    ax_dy.set_xlabel("Beta distances")
+    beta_dist = [x for x in beta_dist if x < 1 and x > 0]
+    ax_dy.hist(beta_true_dist, bins=bins, color='tab:red', alpha = 0.8, label='True distrubution')
+    ax_dy.hist(beta_dist, bins=bins, color="tab:green", alpha = 0.8, histtype='barstacked', label='Measured distribution')
+    ax_dy.set_xlabel("Beta value")
     ax_dy.set_ylabel("conteggi")
     ax_dy.set_title("Distribuzione Beta misurato vs reale")
+    ax_dy.legend()
 
-    mae_theta = np.abs(theta_dist - theta_true_dist)
-    mae_beta = np.abs(beta_dist - beta_true_dist)
-    
-    err_dx.errorbar(np.arange(0, len(theta_true_dist)), theta_true_dist, spatial_res, alpha=0.3, color='red', marker='o', linestyle='')
-    err_dx.plot(theta_dist, 'x', color='green')
+    err_dx.errorbar(np.arange(0, len(theta_true_dist)), theta_true_dist, spatial_res, alpha=0.3, color='red', marker='o', linestyle='', label='True value +- error')
+    err_dx.plot(theta_dist, 'x', color='green', label='Measured value')
     err_dx.set_xlabel("Particle number")
     err_dx.set_ylabel("Theta value")
     err_dx.set_title("Valore di theta element-wise")
+    err_dx.legend()
 
-    err_dy.errorbar(np.arange(0, len(beta_true_dist)), beta_true_dist, time_res, alpha=0.3, color='red', marker='o', linestyle='')
-    err_dy.plot(beta_dist, 'x', color='green')
+    err_dy.errorbar(np.arange(0, len(beta_true_dist)), beta_true_dist, time_res, alpha=0.3, color='red', marker='o', linestyle='', label='True value +- error')
+    err_dy.plot(beta_dist, 'x', color='green', label='Measured value')
     err_dy.set_xlabel("Particle number")
     err_dy.set_ylabel("Beta value")
     err_dy.set_title("Valore di Beta element-wise")
-
+    err_dy.legend()
 
     plt.tight_layout()
     plt.show()
@@ -316,48 +317,44 @@ class customTrainer(StepTrainer):
 
     def train(self):
         self.best_reward = -np.inf
-        self.running_config = []
-        self.running_params = [0,0,0,0]
+        self.last_eval = None
 
         for timestep in range(self.cfg.timesteps):
             super().train()
             cost = 0
 
-            if(len(self.env.detector_state) >= 2):
-                self.running_config = self.env.detector_state
-                self.running_params[0] = self.env.spatial_res
-                self.running_params[1] = self.env.time_res
-                self.running_params[2] = self.env.tof_margin
-                self.running_params[3] = self.env.n_planes
-                obs = self.env._obs_and_metrics()
+            if self.env.last_eval is not None:
+                self.last_eval = self.env.last_eval
+            else:
+                self.last_eval = dict({'z_planes': []})
 
             if self.env.metrics is not None:
                 self.writer.add_hparams(self.hparams, self.env.metrics, run_name=self.cfg.experiment.experiment_name, global_step=timestep)
 
-            if len(self.env.bandit.losses['rewards']) != 0 and self.env.reward >= np.percentile(self.env.bandit.losses['rewards'], self.env.bandit.quantile) and len(self.running_config) >=2 and self.env.reward != 0:
+            if len(self.env.bandit.losses['rewards']) != 0 and self.env.reward >= np.percentile(self.env.bandit.losses['rewards'], self.env.bandit.quantile) and len(self.last_eval['z_planes']) >=2 and self.env.reward != 0:
                 log_msg = (
                         f"[GOOD REWARD] Timestep: {timestep} | "
                         f"Reward value: {self.best_reward:.4f} | "
-                        f"Detector State: {self.running_config}"
+                        f"Detector State: {self.last_eval['z_planes']}"
                     )
                 self.logger.info(log_msg)
                 self.best_reward = self.env.reward
-                image = draw_detector(n_planes=len(self.running_config), z_planes=self.running_config, plane_size=100.0, tof_margin=self.running_params[2], x_hits=obs[6], y_hits=obs[7], n_tracks_show=self.env.n_tracks, 
-                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {self.running_params[3]}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.running_params[0]:.2f}, \nTof_margin {self.running_params[2]:.2f}, \nTime_res {self.running_params[1]:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
-                                        theta_dist=self.env.distances_theta, beta_dist=self.env.distances_beta, theta_true_dist=self.env.theta_true_dist, beta_true_dist=self.env.beta_true_dist, spatial_res=self.env.spatial_res, time_res=self.env.time_res)
+                image = draw_detector(n_planes=len(self.last_eval['z_planes']), z_planes=self.last_eval['z_planes'], plane_size=100.0, tof_margin=self.last_eval['tof_margin'], x_hits=self.last_eval['x_hits'], y_hits=self.last_eval['y_hits'], n_tracks_show=self.env.n_tracks, 
+                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {len(self.last_eval['z_planes'])}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.last_eval['spatial_res']:.2f}, \nTof_margin {self.last_eval['tof_margin']:.2f}, \nTime_res {self.last_eval['time_res']:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
+                                        theta_dist=self.env.theta_meas, beta_dist=self.env.beta_meas, theta_true_dist=self.env.theta_true_dist, beta_true_dist=self.env.beta_true_dist, spatial_res=self.last_eval['spatial_res'], time_res=self.last_eval['time_res'])
                 image.savefig(self.logdir+'/'+self.cfg.experiment.experiment_name + "-images/"+str(timestep)+'.png', format='png')
 
             #print best detector state and reward if reward is better than previous best
-            if self.env.reward > self.best_reward and len(self.running_config) >=2 and self.env.reward != 0:
+            if self.env.reward > self.best_reward and len(self.last_eval['z_planes']) >=2 and self.env.reward != 0:
                 log_msg = (
                         f"[BEST REWARD] Timestep: {timestep} | "
                         f"Best Reward: {self.best_reward:.4f} | "
-                        f"Detector State: {self.running_config}"
+                        f"Detector State: {self.self.last_eval['z_planes']}"
                     )
                 self.logger.info(log_msg)
                 self.best_reward = self.env.reward
-                self.writer.add_figure("Best Detector State", draw_detector(n_planes=len(self.running_config), z_planes=self.running_config, plane_size=100.0, tof_margin=self.running_params[2], x_hits=obs[6], y_hits=obs[7], n_tracks_show=self.env.n_tracks, 
-                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {self.running_params[3]}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.running_params[0]:.2f}, \nTof_margin {self.running_params[2]:.2f}, \nTime_res {self.running_params[1]:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
+                self.writer.add_figure("Best Detector State", draw_detector(n_planes=len(self.last_eval['z_planes']), z_planes=self.last_eval['z_planes'], plane_size=100.0, tof_margin=self.running_params[2], x_hits=self.last_eval['x_hits'], y_hits=self.last_eval['y_hits'], n_tracks_show=self.env.n_tracks, 
+                                        label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {len(self.last_eval['z_planes'])}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.last_eval['spatial_res']:.2f}, \nTof_margin {self.last_eval['tof_margin']:.2f}, \nTime_res {self.last_eval['time_res']:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
                                         theta_dist=self.env.distances_theta, beta_dist=self.env.distances_beta, theta_true_dist=self.env.theta_true_dist, beta_true_dist=self.env.beta_true_dist, spatial_res=self.env.spatial_res, time_res=self.env.time_res), global_step=timestep)
 
             if (timestep+1) % self.log_interval == 0:
@@ -368,6 +365,7 @@ class customTrainer(StepTrainer):
                 self.writer.add_histogram("N_planes_dist", self.env.bandit.parameters['N_params'], global_step=timestep)
                 self.writer.add_figure("Bandit Distributions", self.env.bandit.plotter(100)[0], global_step=timestep)
                 self.writer.add_figure("Bandit Scatterplot", self.env.bandit.plotter(100)[1], global_step=timestep)
+                self.writer.add_figure("Bandit Resolutions", self.env.bandit.res_plot(), global_step=timestep)
                 
     def _real_log_health(self, timestep, reward, cost):
         health_data = self._get_network_health()

@@ -80,6 +80,7 @@ class banditOptimizer():
         thr = np.percentile(self.losses['rewards'], self.quantile)
         top = np.asarray(self.losses['rewards']) >= thr
         top10 = np.argsort(self.losses['rewards'])[-10:]
+        kde_x = np.linspace()
 
         
         fig1, axs = plt.subplots(2, 2, figsize=(12, 8))
@@ -158,10 +159,30 @@ class banditOptimizer():
         
         return fig1, fig2
 
+    def res_plot(self):
+        X = self.parameters['time_params']
+        Y = self.parameters['spatial_params']
+        Z = self.losses['performance']
+
+        fig = plt.figure(figsize=(10, 10))
+        ax = fig.add_subplot(111, projection='3d')
+
+        surf = ax.plot_trisurf(X, Y, Z, cmap='viridis', alpha = 0.7)
+
+        ax.set_xlabel('time resolution')
+        ax.set_ylabel('spatial resolution')
+        ax.set_zlabel('reward')
+        fig.colorbar(surf, ax=ax, shrink=0.6, pad=0.1, label="Valore simulazione")
+
+        ax.view_init(elev=25, azim=-60)   # angolo di vista
+        plt.tight_layout()
+        plt.show()
+        return fig
+
 
 MAX_PLANES = 10
 class JointDetectorOptimizer(gym.Env):
-    def __init__(self, n_tracks, reward_on_termination, min_separation, budget, gamma,
+    def __init__(self, n_tracks, reward_on_termination, min_separation, squash, budget, gamma,
                  score_function, metric_source, combine, scale_theta, scale_beta, weight_theta, weight_beta, upper_val, cost_as_optimizer,
                  combine_geom, scale_geom_theta, scale_geom_beta, weight_geom_theta, weight_geom_beta, detector_combine,
                  return_positive_cost, particle_loss_penalty,
@@ -180,6 +201,7 @@ class JointDetectorOptimizer(gym.Env):
         self.max_planes = MAX_PLANES
         self.reward_on_termination = reward_on_termination
         self.min_sep = min_separation
+        self.squash = squash
         self.metric_source = metric_source
         self.score_function = score_function
         self.combine, self.combine_geom, self.detector_combine = combine, combine_geom, detector_combine
@@ -212,7 +234,7 @@ class JointDetectorOptimizer(gym.Env):
 
         x, y, z, theta, theta_deg, beta, delta_t_meas, delta_t_true, hit_valid = simulate_tracks(
             n_planes=n_placed, spatial_resolution=self.spatial_res,
-            time_resolution=self.time_res, tof_margin=self.tof_margin,
+            time_resolution=self.time_res, z_max = self.detector_state[-1], tof_margin=self.tof_margin,
             z_planes=self.detector_state.copy(), n_tracks=self.n_tracks,
             seed=self.global_seed,
         )
@@ -252,6 +274,9 @@ class JointDetectorOptimizer(gym.Env):
                 return p
         return float(pos)
 
+    def squash_detector(self):
+        return self.detector_state - self.detector_state[0] + self.tof_margin
+
     def step(self, action):
         a = float(np.asarray(action).reshape(-1)[0])
         lo, hi = self.placement_range
@@ -261,25 +286,42 @@ class JointDetectorOptimizer(gym.Env):
         self.performance = 0.0
         self.distances_theta = np.array([]) #In realtà in alcuni casi questi sono errori e non distanze
         self.distances_beta = np.array([])
+        self.theta_meas = np.array([])
+        self.beta_meas = np.array([])
         self.metrics = None
+        self.last_eval = None
 
         plane_position = self._random_position(plane_position)
         self.detector_state = np.sort(np.append(self.detector_state, plane_position)).astype(np.float32)
 
         terminated = len(self.detector_state) >= self.n_planes
         truncated = False
+        if self.squash and terminated:
+            self.detector_state = self.squash_detector()
 
         obs, theta, theta_deg, beta, delta_t_meas, delta_t_true, x_hits, y_hits, hit_valid = self._obs_and_metrics()
 
-        if not self.reward_on_termination or terminated:
+        if not self.reward_on_termination or terminated: 
             self.reward_calculator._set_detector_state_resolution(
                 self.n_planes, self.spatial_res, self.time_res, self.tof_margin, self.detector_state)
             ev = eval_sim(x_hits, y_hits, self.detector_state, delta_t_meas, hit_valid, len(self.detector_state), self.tof_margin)
-            self.reward, self.cost, self.performance, self.distances_theta, self.distances_beta, self.theta_true_dist, self.beta_true_dist, self.metrics = self.reward_calculator.theta_beta_reward(
+            self.reward, self.cost, self.performance, self.theta_meas, self.beta_meas, self.theta_true_dist, self.beta_true_dist, self.metrics = self.reward_calculator.theta_beta_reward(
                 self.score_function, self.metric_source, ev['theta_measured'], ev['beta_measured'], theta_deg, beta, hit_valid, self.spatial_res, self.time_res, self.combine,
                 self.scale_theta, self.scale_beta, self.weight_theta, self.weight_beta, self.upper_val, self.cost_as_optimizer, 
                 self.combine_geom, self.scale_geom_theta, self.scale_geom_beta, self.weight_geom_theta, self.weight_geom_beta,
                 self.detector_combine, self.return_positive_cost, self.particle_loss_penalty)
+
+            self.distances_theta = np.linalg.norm(self.theta_meas - self.theta_true_dist)
+            self.distances_beta = np.linalg.norm(self.beta_meas - self.beta_true_dist)
+
+        if terminated or not self.reward_on_termination:
+            self.last_eval = dict(
+                z_planes=self.detector_state.copy(),
+                x_hits=x_hits, y_hits=y_hits,
+                spatial_res=self.spatial_res, time_res=self.time_res,
+                tof_margin=self.tof_margin, n_planes=self.n_planes,
+                obs = obs,
+            )
 
         if self.debug:
             print(f"Terminated: {terminated}, Detector state: {self.detector_state}, reward: {self.reward}, "
@@ -287,6 +329,7 @@ class JointDetectorOptimizer(gym.Env):
                 f"tof_margin: {self.tof_margin}, n_planes: {self.n_planes}")
 
         if len(self.detector_state) >= 2 and (terminated or not self.reward_on_termination):
+
             self.bandit.update(
                 (self.time_res, self.spatial_res, self.tof_margin, len(self.detector_state)),
                 reward=float(self.reward), cost=float(self.cost),

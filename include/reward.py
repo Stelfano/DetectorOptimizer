@@ -13,7 +13,10 @@ COMBINERS = {
 }
 
 PERMETRICS_FUNCTIONS = {
-    'MAE' : lambda regression: regression.MAE()
+    'MAE' : lambda regression: regression.MAE(),    #Best score : 0, range: [0, +inf]
+    'MRE' : lambda regression: regression.MRE(),    #Best score: 0, range: [0, +inf] (but more compressed, typically [0, 1])
+    'RMSE': lambda regression: regression.RMSE(),   #Best score: 0, range [0, +inf]
+    'JSD' : lambda regression: regression.JSD()     #Best score, 0, range [0, ln(2)]
 }
 
 
@@ -120,7 +123,7 @@ class reward_calculator():
             geometric_efficiency_beta = (1 - mre_beta) / (1 - time_resolution)
 
             score_theta, score_beta = self._calculate_score(score_function, metric_source, cleaned_theta, cleaned_theta_true, cleaned_beta, cleaned_beta_true)
-            geometric_eficiency = combine_scores(geometric_efficiency_theta, geometric_efficiency_beta, combine_geom,
+            geometric_efficiency = combine_scores(geometric_efficiency_theta, geometric_efficiency_beta, combine_geom,
                                                  scale_geom_theta, scale_geom_beta,
                                                  weight_geom_theta, weight_geom_beta)
 
@@ -128,7 +131,7 @@ class reward_calculator():
                                             scale_theta, scale_beta,
                                             weight_theta, weight_beta)
 
-            performance = combine_scores((upper_val - detector_score), geometric_eficiency, detector_combine)
+            performance = combine_scores((upper_val - detector_score), geometric_efficiency, detector_combine)
             dist_theta = np.linalg.norm(cleaned_theta - cleaned_theta_true)
             dist_beta = np.linalg.norm(cleaned_beta - cleaned_beta_true)
         else:
@@ -140,7 +143,8 @@ class reward_calculator():
 
         rewards = (performance
                 + int(cost_as_optimizer) * self.gamma * excess_cost
-                - int((particle_loss_penalty > 0)) * n_lost_particles * particle_loss_penalty + int(particle_loss_penalty < 0) * n_registerd_particles * particle_loss_penalty)
+                - int((particle_loss_penalty > 0)) * n_lost_particles * particle_loss_penalty
+                - int(particle_loss_penalty < 0) * n_registerd_particles * particle_loss_penalty)
 
         metrics = {
             'performance': performance,
