@@ -21,12 +21,13 @@ class banditOptimizer():
     to the optimal one
     '''
     
-    def __init__(self, window_size, eps=0.1, quantile = 80):
+    def __init__(self, window_size, eps=0.1, quantile = 80, bandwidth = None):
         self.window_size = window_size
         self.eps = eps                                   
         self.lo = np.array([0.001, 0.001, 0.001, 2])       
         self.hi = np.array([1.0, 1.0, 100.0, 10])
         self.quantile = quantile
+        self.bandwidth = bandwidth
         self.kde = None
 
         self.samplers = {'time_sampler': Uniform(a=self.lo[0], b=self.hi[0]), 'spatial_sampler': Uniform(a=self.lo[1], b=self.hi[1]),
@@ -70,7 +71,7 @@ class banditOptimizer():
             T = self.losses['rewards'][self.losses['rewards'] >= np.quantile(self.losses['rewards'], self.quantile)].std()
             w = np.exp((self.losses['rewards'] - self.losses['rewards'].max()) / T)
             try:
-                self.kde = gaussian_kde(kde_data, weights=w)
+                self.kde = gaussian_kde(kde_data, bw_method=self.bandwidth, weights=w)
             except np.linalg.LinAlgError:                    # NUOVO: covarianza singolare (es. N tutto uguale)
                 pass
             self.running_counter = 0
@@ -161,10 +162,12 @@ class banditOptimizer():
 MAX_PLANES = 10
 class JointDetectorOptimizer(gym.Env):
     def __init__(self, n_tracks, reward_on_termination, min_separation, budget, gamma,
-                 score_function, metric_source, combine, scale_theta, scale_beta, weight_theta, weight_beta, upper_val, cost_as_optimizer, return_positive_cost, particle_loss_penalty,
-                 bandit_eps, bandit_window_size, bandit_quantile, bandit_annealing, debug=False):
+                 score_function, metric_source, combine, scale_theta, scale_beta, weight_theta, weight_beta, upper_val, cost_as_optimizer,
+                 combine_geom, scale_geom_theta, scale_geom_beta, weight_geom_theta, weight_geom_beta, detector_combine,
+                 return_positive_cost, particle_loss_penalty,
+                 bandit_eps, bandit_window_size, bandit_quantile, bandit_annealing, bandit_bandwidth, debug=False):
 
-        self.bandit = banditOptimizer(bandit_window_size, bandit_eps, bandit_quantile)
+        self.bandit = banditOptimizer(bandit_window_size, bandit_eps, bandit_quantile, bandwidth=bandit_bandwidth)
         initial = self.bandit.propose()
         self.reward_calculator = RC(initial[0], initial[1], initial[2], initial[3], n_tracks, np.array([], dtype=np.float32), budget=budget, gamma=gamma)
 
@@ -179,15 +182,15 @@ class JointDetectorOptimizer(gym.Env):
         self.min_sep = min_separation
         self.metric_source = metric_source
         self.score_function = score_function
-        self.combine = combine
-        self.scale_theta, self.scale_beta = scale_theta, scale_beta
-        self.weight_theta, self.weight_beta = weight_theta, weight_beta
+        self.combine, self.combine_geom, self.detector_combine = combine, combine_geom, detector_combine
+        self.scale_theta, self.scale_beta, self.scale_geom_theta, self.scale_geom_beta= scale_theta, scale_beta, scale_geom_theta, scale_geom_beta
+        self.weight_theta, self.weight_beta, self.weight_geom_theta, self.weight_geom_beta = weight_theta, weight_beta, weight_geom_theta, weight_geom_beta
         self.return_positive_cost = return_positive_cost
         self.upper_val = upper_val
         self.cost_as_optimizer = cost_as_optimizer
         self.particle_loss_penalty = particle_loss_penalty
-
         self.action_space = spaces.Box(low=-1.0, high=1.0, shape=(1,), dtype=np.float32)
+
         obs_dim = self.max_planes + 7
         self.observation_space = spaces.Box(low=-1e6, high=1e6, shape=(obs_dim,), dtype=np.float32)
 
@@ -274,7 +277,9 @@ class JointDetectorOptimizer(gym.Env):
             ev = eval_sim(x_hits, y_hits, self.detector_state, delta_t_meas, hit_valid, len(self.detector_state), self.tof_margin)
             self.reward, self.cost, self.performance, self.distances_theta, self.distances_beta, self.theta_true_dist, self.beta_true_dist, self.metrics = self.reward_calculator.theta_beta_reward(
                 self.score_function, self.metric_source, ev['theta_measured'], ev['beta_measured'], theta_deg, beta, hit_valid, self.spatial_res, self.time_res, self.combine,
-                self.scale_theta, self.scale_beta, self.weight_theta, self.weight_beta, self.upper_val, self.cost_as_optimizer, self.return_positive_cost, self.particle_loss_penalty)
+                self.scale_theta, self.scale_beta, self.weight_theta, self.weight_beta, self.upper_val, self.cost_as_optimizer, 
+                self.combine_geom, self.scale_geom_theta, self.scale_geom_beta, self.weight_geom_theta, self.weight_geom_beta,
+                self.detector_combine, self.return_positive_cost, self.particle_loss_penalty)
 
         if self.debug:
             print(f"Terminated: {terminated}, Detector state: {self.detector_state}, reward: {self.reward}, "

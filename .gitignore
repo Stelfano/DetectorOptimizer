@@ -1,5 +1,8 @@
 __pycache__
 .vscode
-skrl
 runs
 health-logs/
+ImagesRuns/
+bandit.ipynb
+val.ipynb
+.gitignore
