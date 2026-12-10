@@ -80,7 +80,6 @@ class banditOptimizer():
         thr = np.percentile(self.losses['rewards'], self.quantile)
         top = np.asarray(self.losses['rewards']) >= thr
         top10 = np.argsort(self.losses['rewards'])[-10:]
-        kde_x = np.linspace()
 
         
         fig1, axs = plt.subplots(2, 2, figsize=(12, 8))
