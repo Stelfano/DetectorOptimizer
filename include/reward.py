@@ -19,6 +19,11 @@ PERMETRICS_FUNCTIONS = {
     'JSD' : lambda regression: regression.JSD()     #Best score, 0, range [0, ln(2)]
 }
 
+PRESET_FUNCTIONS = {
+    'arctan':   lambda dist: np.arctan(dist + 1),
+    'softplus': lambda dist: np.log(1 + np.exp(dist)),
+}
+
 
 def combine_scores(score_theta, score_beta, combine='product',
                 scale_theta=1.0, scale_beta=1.0,
@@ -68,6 +73,14 @@ class reward_calculator():
         fn_beta = PERMETRICS_FUNCTIONS[score_function]
         return fn_theta(eval_theta), fn_beta(eval_beta)
 
+    def _calculate_score_preset(self, score_function, cleaned_theta, cleaned_theta_true, cleaned_beta, cleaned_beta_true):
+        dist_theta = np.linalg.norm(cleaned_theta - cleaned_theta_true)
+        dist_beta = np.linalg.norm(cleaned_beta - cleaned_beta_true)
+
+        fn_theta = PRESET_FUNCTIONS[score_function]
+        fn_beta = PRESET_FUNCTIONS[score_function]
+        return fn_theta(dist_theta), fn_beta(dist_beta)
+
     def _calulate_score_lambda(self, score_function, source, cleaned_theta, cleaned_theta_true, cleaned_beta, cleaned_beta_true):
         return
         
@@ -77,6 +90,8 @@ class reward_calculator():
             eval_theta = RegressionMetric(cleaned_theta, cleaned_theta_true)
             eval_beta = RegressionMetric(cleaned_beta, cleaned_beta_true)
             return self._calculate_score_permetrics(score_function, eval_theta, eval_beta)
+        if(source == 'preset'):
+            return self._calculate_score_preset(score_function, cleaned_theta, cleaned_theta_true, cleaned_beta, cleaned_beta_true)
         else:
             return self._calulate_score_lambda(**locals())
 
