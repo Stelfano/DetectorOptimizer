@@ -68,7 +68,7 @@ class banditOptimizer():
         if self.running_counter >= self.window_size:
             kde_data = np.vstack([self.parameters['time_params'], self.parameters['spatial_params'],
                                   self.parameters['tof_margin_params'], self.parameters['N_params']])
-            T = self.losses['rewards'][self.losses['rewards'] >= np.quantile(self.losses['rewards'], self.quantile)].std()
+            T = self.losses['rewards'][self.losses['rewards'] >= np.percentile(self.losses['rewards'], self.quantile)].std()
             w = np.exp((self.losses['rewards'] - self.losses['rewards'].max()) / T)
             try:
                 self.kde = gaussian_kde(kde_data, bw_method=self.bandwidth, weights=w)
