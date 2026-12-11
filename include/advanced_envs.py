@@ -21,9 +21,10 @@ class banditOptimizer():
     to the optimal one
     '''
     
-    def __init__(self, window_size, eps=0.1, quantile = 80, bandwidth = None):
+    def __init__(self, window_size, eps=0.1, quantile = 80, eps_annealing=1e-2, bandwidth = None):
         self.window_size = window_size
         self.eps = eps                                   
+        self.eps_annealing = eps_annealing
         self.lo = np.array([0.001, 0.001, 0.001, 2])       
         self.hi = np.array([1.0, 1.0, 100.0, 10])
         self.quantile = quantile
@@ -64,6 +65,7 @@ class banditOptimizer():
         self.losses['costs'] = np.append(self.losses['costs'], cost)
         self.losses['rewards'] = np.append(self.losses['rewards'], reward)
         self.running_counter += 1
+        self.eps -= self.eps_annealing
 
         if self.running_counter >= self.window_size:
             kde_data = np.vstack([self.parameters['time_params'], self.parameters['spatial_params'],
@@ -187,7 +189,7 @@ class JointDetectorOptimizer(gym.Env):
                  return_positive_cost, particle_loss_penalty,
                  bandit_eps, bandit_window_size, bandit_quantile, bandit_annealing, bandit_bandwidth, debug=False):
 
-        self.bandit = banditOptimizer(bandit_window_size, bandit_eps, bandit_quantile, bandwidth=bandit_bandwidth)
+        self.bandit = banditOptimizer(bandit_window_size, bandit_eps, bandit_quantile, bandit_annealing, bandwidth=bandit_bandwidth)
         initial = self.bandit.propose()
         self.reward_calculator = RC(initial[0], initial[1], initial[2], initial[3], n_tracks, np.array([], dtype=np.float32), budget=budget, gamma=gamma)
 

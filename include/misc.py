@@ -359,7 +359,7 @@ class customTrainer(StepTrainer):
                                         label=f"Detector 3D - Reward: {self.env.reward:.2f}, Planes: {len(self.last_eval['z_planes'])}\nPerfomance(mean): {self.env.performance:.2f}\nDistance theta(mean): {self.env.distances_theta.mean():.2f}\nDistance beta(mean): {self.env.distances_beta.mean():.2f}  \ncost: {self.env.cost:.2f},\nSpatial_res {self.last_eval['spatial_res']:.2f}, \nTof_margin {self.last_eval['tof_margin']:.2f}, \nTime_res {self.last_eval['time_res']:.2f}\nGeom_efficiency_theta(mean): {self.env.metrics['theta_geom_efficiency']:.2f}\nGeom_efficiency_beta(mean): {self.env.metrics['beta_geom_efficiency']:.2f}",
                                         theta_dist=self.env.theta_meas, beta_dist=self.env.beta_meas, theta_true_dist=self.env.theta_true_dist, beta_true_dist=self.env.beta_true_dist, spatial_res=self.last_eval['spatial_res'], time_res=self.last_eval['time_res'])
                 image.savefig(self.logdir+'/'+self.cfg.experiment.experiment_name + "-images/"+str(timestep)+'.png', format='png')
-                if self.print_good_detectors:
+                if not self.print_good_detectors:
                     plt.close()
 
             if (timestep+1) % self.log_interval == 0:
