@@ -16,7 +16,9 @@ PERMETRICS_FUNCTIONS = {
     'MAE' : lambda regression: regression.MAE(),    #Best score : 0, range: [0, +inf]
     'MRE' : lambda regression: regression.MRE(),    #Best score: 0, range: [0, +inf] (but more compressed, typically [0, 1])
     'RMSE': lambda regression: regression.RMSE(),   #Best score: 0, range [0, +inf]
-    'JSD' : lambda regression: regression.JSD()     #Best score, 0, range [0, ln(2)]
+    'JSD' : lambda regression: regression.JSD(),    #Best score, 0, range [0, ln(2)]
+    'ME'  : lambda regression: regression.ME(),     #Best score, 0, range [0, +inf]
+    'MASE': lambda regression: regression.MASE(),   #Best score, 0, range [0, +inf]
 }
 
 PRESET_FUNCTIONS = {
